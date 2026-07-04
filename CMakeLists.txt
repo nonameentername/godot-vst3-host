@@ -117,6 +117,10 @@ else()
   )
 endif()
 
+if (UNIX)
+  target_link_libraries(vst3-host PRIVATE "dl")
+endif()
+
 find_package(SndFile CONFIG REQUIRED)
 target_link_libraries(vst3-host PRIVATE SndFile::sndfile)
 

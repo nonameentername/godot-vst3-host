@@ -19,8 +19,8 @@ cmake -DCMAKE_BUILD_TYPE=Debug \
 
 # build godot-vst3-host
 
-#cd $dir/addons/vst3/bin/linux/debug
-#make
+cd $dir/addons/vst3/bin/linux/debug
+make
 
 # build godot-vst3-host (gdextension)
 

@@ -18,8 +18,8 @@ cmake -DCMAKE_BUILD_TYPE=Release \
 
 # build godot-vst3-host
 
-#cd $dir/addons/vst3/bin/linux/release
-#make
+cd $dir/addons/vst3/bin/linux/release
+make
 
 # build godot-vst3-host (gdextension)
 

@@ -63,7 +63,7 @@ text = "Create"
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_styles/panel = SubResource("StyleBoxFlat_csn7b")
-vertical_scroll_mode = 0
+vertical_scroll_mode = 1
 
 [node name="Vst3HBox" type="HBoxContainer" parent="Vst3Scroll" unique_id=405206525]
 layout_mode = 2

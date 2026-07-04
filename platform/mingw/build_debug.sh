@@ -10,6 +10,7 @@ dir=$(realpath .)
 build_dir=$dir/addons/vst3-host/bin/windows/debug
 
 mkdir -p $build_dir
+mkdir -p $build_dir/bin
 cd $build_dir
 
 cmake -DCMAKE_TOOLCHAIN_FILE=$dir/modules/vcpkg/scripts/buildsystems/vcpkg.cmake \
@@ -30,15 +31,14 @@ cmake -DCMAKE_TOOLCHAIN_FILE=$dir/modules/vcpkg/scripts/buildsystems/vcpkg.cmake
 
 # build godot-vst3-host
 
-#cd $dir/addons/vst3/bin/windows/debug
-#make
+cd $dir/addons/vst3/bin/windows/debug
+make
 
 # build godot-vst3-host (gdextension)
 
-#TODO: is this needed?
-#cp /usr/lib/gcc/x86_64-w64-mingw32/*-posix/libstdc++-6.dll $build_dir/lib/
-#cp /usr/lib/gcc/x86_64-w64-mingw32/*-posix/libgcc_s_seh-1.dll $build_dir/lib/
-#cp /usr/x86_64-w64-mingw32/lib/libwinpthread-1.dll $build_dir/lib/
+cp /usr/lib/gcc/x86_64-w64-mingw32/*-posix/libstdc++-6.dll $build_dir/bin/
+cp /usr/lib/gcc/x86_64-w64-mingw32/*-posix/libgcc_s_seh-1.dll $build_dir/bin/
+cp /usr/x86_64-w64-mingw32/lib/libwinpthread-1.dll $build_dir/bin/
 
 cd $dir
 scons platform=windows target=template_debug dev_build=yes debug_symbols=yes

@@ -75,7 +75,7 @@ void Vst3Instance::configure() {
 
     for (int i = 0; i < vst3_host->get_input_parameter_count(); i++) {
         const host::Vst3Parameter *host_parameter = vst3_host->get_input_parameter(i);
-        Vst3Parameter *parameter = memnew(Vst3Parameter);
+        Ref<Vst3Parameter> parameter = memnew(Vst3Parameter);
         parameter->set_index(i);
         parameter->set_id(host_parameter->id);
         parameter->set_title(host_parameter->title.c_str());
@@ -99,7 +99,7 @@ void Vst3Instance::configure() {
 
     for (int i = 0; i < vst3_host->get_output_parameter_count(); i++) {
         const host::Vst3Parameter *host_parameter = vst3_host->get_output_parameter(i);
-        Vst3Parameter *parameter = memnew(Vst3Parameter);
+        Ref<Vst3Parameter> parameter = memnew(Vst3Parameter);
         //TODO: remove duplicate code
         parameter->set_index(i);
         parameter->set_id(host_parameter->id);
