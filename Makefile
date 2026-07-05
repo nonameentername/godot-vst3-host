@@ -25,8 +25,12 @@ docker-ubuntu:
 shell-ubuntu: docker-ubuntu
 	docker run -it --rm -v ${CURDIR}:${CURDIR} -w ${CURDIR} godot-vst3host-ubuntu ${SHELL_COMMAND}
 
-ubuntu:
+ubuntu: ubuntu-debug ubuntu-release
+
+ubuntu-debug:
 	$(MAKE) shell-ubuntu SHELL_COMMAND='./platform/ubuntu/build_debug.sh'
+
+ubuntu-release:
 	$(MAKE) shell-ubuntu SHELL_COMMAND='./platform/ubuntu/build_release.sh'
 
 docker-mingw:

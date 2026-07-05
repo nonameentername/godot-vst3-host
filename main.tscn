@@ -71,6 +71,7 @@ offset_left = 17.0
 offset_top = 192.0
 offset_right = 225.0
 offset_bottom = 212.0
+search_bar_enabled = true
 
 [node name="Vst3Player" type="AudioStreamPlayer" parent="." unique_id=1287751154]
 stream = SubResource("AudioStreamVst3_ig7tw")
