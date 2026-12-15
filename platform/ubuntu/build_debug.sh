@@ -25,4 +25,4 @@ make
 # build godot-vst3-host (gdextension)
 
 cd $dir
-scons platform=linux target=template_debug dev_build=yes debug_symbols=yes #asan=true
+scons platform=linux target=template_debug dev_build=yes debug_symbols=yes api_version=4.8 #asan=true

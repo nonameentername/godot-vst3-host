@@ -46,8 +46,8 @@ Vst3Instance::Vst3Instance() {
 void Vst3Instance::configure() {
     lock();
 
-    if (!vst3_host->find_plugin(std::string(uri.ascii()))) {
-        std::cerr << "Plugin not found: " << uri.ascii() << "\n";
+    if (!vst3_host->find_plugin(std::string(uri.ascii().get_data()))) {
+        std::cerr << "Plugin not found: " << uri.ascii().get_data() << "\n";
         unlock();
         return;
     }
@@ -238,7 +238,7 @@ int Vst3Instance::process_sample(AudioFrame *p_buffer, float p_rate, int p_frame
     return p_frames;
 }
 
-void Vst3Instance::set_channel_sample(AudioFrame *p_buffer, float p_rate, int p_frames, int left, int right) {
+void Vst3Instance::set_channel_sample(const AudioFrame *p_buffer, float p_rate, int p_frames, int left, int right) {
     bool has_left_channel = left >= 0 && left < input_channels.size();
     bool has_right_channel = right >= 0 && right < input_channels.size();
 
@@ -572,7 +572,7 @@ TypedArray<String> Vst3Instance::get_presets() {
 }
 
 void Vst3Instance::load_preset(String p_preset) {
-    vst3_host->load_preset(std::string(p_preset.ascii()));
+    vst3_host->load_preset(std::string(p_preset.ascii().get_data()));
 }
 
 double Vst3Instance::get_time_since_last_mix() {

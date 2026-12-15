@@ -35,7 +35,7 @@ private:
     bool thread_exited;
     mutable bool exit_thread;
     Ref<Thread> thread;
-    Ref<Mutex> mutex;
+    Ref<CoreBind::Mutex> mutex;
 
     void on_ready(String instance_name);
     void add_property(String name, String default_value, GDExtensionVariantType extension_type, PropertyHint hint);

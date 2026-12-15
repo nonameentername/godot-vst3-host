@@ -24,4 +24,4 @@ make
 # build godot-vst3-host (gdextension)
 
 cd $dir
-scons platform=linux target=template_release
+scons platform=linux target=template_release api_version=4.8

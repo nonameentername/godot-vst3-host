@@ -11,7 +11,7 @@ endif
 all: ubuntu mingw osxcross
 
 dev-build:
-	scons platform=$(PLATFORM) target=template_debug dev_build=yes debug_symbols=yes compiledb=true
+	scons platform=$(PLATFORM) target=template_debug dev_build=yes debug_symbols=yes compiledb=true api_version=4.8
 
 format:
 	clang-format -i src/*.cpp src/*.h src/host/*.cpp
