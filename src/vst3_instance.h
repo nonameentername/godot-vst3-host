@@ -54,7 +54,7 @@ private:
     bool thread_exited;
     mutable bool exit_thread;
     Ref<Thread> thread;
-    Ref<Mutex> mutex;
+    Ref<CoreBind::Mutex> mutex;
     Ref<Semaphore> semaphore;
 
     struct Channel {
@@ -119,7 +119,7 @@ public:
 
     int process_sample(AudioFrame *p_buffer, float p_rate, int p_frames);
 
-    void set_channel_sample(AudioFrame *p_buffer, float p_rate, int p_frames, int left, int right);
+    void set_channel_sample(const AudioFrame *p_buffer, float p_rate, int p_frames, int left, int right);
     int get_channel_sample(AudioFrame *p_buffer, float p_rate, int p_frames, int left, int right);
 
     void set_instance_name(const String &name);

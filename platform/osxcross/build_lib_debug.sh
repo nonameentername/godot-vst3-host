@@ -18,7 +18,7 @@ $dir/scripts/lipo-dir.py $prefix_arm64 $prefix_x64 $prefix
 export OSXCROSS_ROOT=$OSXCROSS_BASE_DIR
 
 cd $dir
-scons platform=macos target=template_debug dev_build=yes debug_symbols=yes osxcross_sdk=$OSXCROSS_TARGET
+scons platform=macos target=template_debug dev_build=yes debug_symbols=yes osxcross_sdk=$OSXCROSS_TARGET api_version=4.8
 
 x86_64-apple-${OSXCROSS_TARGET}-dsymutil addons/vst3-host/bin/macos/macos.framework/libvst3hostgodot.macos.template_debug
 

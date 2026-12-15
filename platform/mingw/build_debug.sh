@@ -41,7 +41,7 @@ cp /usr/lib/gcc/x86_64-w64-mingw32/*-posix/libgcc_s_seh-1.dll $build_dir/bin/
 cp /usr/x86_64-w64-mingw32/lib/libwinpthread-1.dll $build_dir/bin/
 
 cd $dir
-scons platform=windows target=template_debug dev_build=yes debug_symbols=yes
+scons platform=windows target=template_debug dev_build=yes debug_symbols=yes api_version=4.8
 
 #TODO: is this needed?
 #for dll in $(find $build_dir/lib -type f); do
