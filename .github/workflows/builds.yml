@@ -17,19 +17,22 @@ concurrency:
 
 jobs:
   linux-build:
-    name: Linux/Ubuntu build
+    name: Linux/Ubuntu build (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [debug, release]
     env:
       VERSION: v1
     steps:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           submodules: recursive
 
-      - name: Bootstrap VCPKG
-        run: ./modules/vcpkg/bootstrap-vcpkg.sh
+      - name: Bootstrap vcpkg
+        run: ./modules/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Update minor version
         id: tag
@@ -45,48 +48,51 @@ jobs:
         with:
           length: 6
 
-      - name: Build godot-vst3-host (Debug)
+      - name: Build godot-vst3-host (${{ matrix.environment }})
         uses: nonameentername/docker-run-action@v3
         with:
           image: ghcr.io/nonameentername/godot-vst3host-ubuntu:${{ env.VERSION }}
           options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }} -e BUILD_SHA -e TAG_VERSION
           run: |
-            ./platform/ubuntu/build_debug.sh
+            ./platform/ubuntu/build_${{ matrix.environment }}.sh
         env:
           BUILD_SHA: ${{ steps.short-sha.outputs.sha }}
           TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
 
-      - name: Build godot-vst3-host (Release)
-        uses: nonameentername/docker-run-action@v3
-        with:
-          image: ghcr.io/nonameentername/godot-vst3host-ubuntu:${{ env.VERSION }}
-          options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }} -e BUILD_SHA -e TAG_VERSION
-          run: |
-            ./platform/ubuntu/build_release.sh
-        env:
-          BUILD_SHA: ${{ steps.short-sha.outputs.sha }}
-          TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
-
-      - name: Upload Linux artifacts
+      - name: Upload Linux debug artifacts
+        if: matrix.environment == 'debug'
         uses: actions/upload-artifact@v4
         with:
-          name: linux-artifacts
-          path: addons/vst3-host/bin
+          name: linux-artifacts-debug
+          path: |
+            build/linux/debug/backends/libaudio_plugin_host_vst3.so
+            build/linux/debug/tests/simple_plugin.vst3
+            build/linux/debug/vcpkg_installed/x64-linux/tools/audio-plugin-host/audio-plugin-host
+
+      - name: Upload Linux release artifacts
+        if: matrix.environment == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts-release
+          path: addons/audio-plugin-host/bin
 
   windows-build:
-    name: Windows build
+    name: Windows build (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [debug, release]
     env:
       VERSION: v1
     steps:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           submodules: recursive
 
-      - name: Bootstrap VCPKG
-        run: ./modules/vcpkg/bootstrap-vcpkg.sh
+      - name: Bootstrap vcpkg
+        run: ./modules/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Update minor version
         id: tag
@@ -102,85 +108,51 @@ jobs:
         with:
           length: 6
 
-      - name: Build godot-vst3-host (Debug)
+      - name: Build godot-vst3-host (${{ matrix.environment }})
         uses: nonameentername/docker-run-action@v3
         with:
           image: ghcr.io/nonameentername/godot-vst3host-mingw:${{ env.VERSION }}
           options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }} -e BUILD_SHA -e TAG_VERSION
           run: |
-            ./platform/mingw/build_debug.sh
+            ./platform/mingw/build_${{ matrix.environment }}.sh
         env:
           BUILD_SHA: ${{ steps.short-sha.outputs.sha }}
           TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
 
-      - name: Build godot-vst3-host (Release)
-        uses: nonameentername/docker-run-action@v3
-        with:
-          image: ghcr.io/nonameentername/godot-vst3host-mingw:${{ env.VERSION }}
-          options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }} -e BUILD_SHA -e TAG_VERSION
-          run: |
-            ./platform/mingw/build_release.sh
-        env:
-          BUILD_SHA: ${{ steps.short-sha.outputs.sha }}
-          TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
-
-      - name: Upload Windows artifacts
+      - name: Upload Windows debug artifacts
+        if: matrix.environment == 'debug'
         uses: actions/upload-artifact@v4
         with:
-          name: windows-artifacts
-          path: addons/vst3-host/bin
-  
-  macos-build-deps:
-    name: MacOS build deps
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        environment: [debug, release]
-        arch: [arm64, x86_64]
-    env:
-      VERSION: v1
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          submodules: recursive
+          name: windows-artifacts-debug
+          path: |
+            build/windows/debug/backends/audio_plugin_host_vst3.dll
+            build/windows/debug/tests/simple_plugin.vst3
+            build/windows/debug/vcpkg_installed/x64-mingw-static/tools/audio-plugin-host/audio-plugin-host.exe
 
-      - name: Bootstrap VCPKG
-        run: ./modules/vcpkg/bootstrap-vcpkg.sh
-
-      - name: Build vst3-host
-        uses: nonameentername/docker-run-action@v3
-        with:
-          image: ghcr.io/nonameentername/godot-vst3host-osxcross:${{ env.VERSION }}
-          options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }}
-          run: |
-            ARCH=${{ matrix.arch }} ./platform/osxcross/build_deps_${{ matrix.environment }}.sh
-
-      - name: Upload MacOS deps artifacts
+      - name: Upload Windows release artifacts
+        if: matrix.environment == 'release'
         uses: actions/upload-artifact@v4
         with:
-          name: macos-deps-artifacts-${{ matrix.environment }}-${{ matrix.arch }}
-          path: addons/vst3-host/bin
+          name: windows-artifacts-release
+          path: addons/audio-plugin-host/bin
 
   macos-build:
-    name: MacOS build
+    name: MacOS build (${{ matrix.environment }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
         environment: [debug, release]
-    needs: [macos-build-deps]
     env:
       VERSION: v1
     steps:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           submodules: recursive
 
-      - name: Bootstrap VCPKG
-        run: ./modules/vcpkg/bootstrap-vcpkg.sh
+      - name: Bootstrap vcpkg
+        run: ./modules/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Update minor version
         id: tag
@@ -196,36 +168,33 @@ jobs:
         with:
           length: 6
 
-      - name: Download MacOS deps artifacts (arm64)
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-deps-artifacts-${{ matrix.environment }}-arm64
-          path: addons/vst3-host/bin
-
-      - name: Download MacOS deps artifacts (x86_64)
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-deps-artifacts-${{ matrix.environment }}-x86_64
-          path: addons/vst3-host/bin
-
-      - name: Build godot-vst3-host
+      - name: Build godot-vst3-host (${{ matrix.environment }})
         uses: nonameentername/docker-run-action@v3
         with:
           image: ghcr.io/nonameentername/godot-vst3host-osxcross:${{ env.VERSION }}
           options: -v ${{ github.workspace }}:${{ github.workspace }} --workdir ${{ github.workspace }} -e BUILD_SHA -e TAG_VERSION
           run: |
-            ./platform/osxcross/build_lib_${{ matrix.environment }}.sh
-            rm -rf addons/vst3-host/bin/osxcross-arm64
-            rm -rf addons/vst3-host/bin/osxcross-x86_64
+            ./platform/osxcross/build_${{ matrix.environment }}.sh
         env:
           BUILD_SHA: ${{ steps.short-sha.outputs.sha }}
           TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
 
-      - name: Upload MacOS artifacts
+      - name: Upload MacOS debug artifacts
+        if: matrix.environment == 'debug'
         uses: actions/upload-artifact@v4
         with:
-          name: macos-artifacts-${{ matrix.environment }}
-          path: addons/vst3-host/bin
+          name: macos-artifacts-debug
+          path: |
+            build/macos/debug/backends/libaudio_plugin_host_vst3.dylib
+            build/macos/debug/tests/simple_plugin.vst3
+            build/macos/debug/bin/audio-plugin-host
+
+      - name: Upload MacOS release artifacts
+        if: matrix.environment == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts-release
+          path: addons/audio-plugin-host/bin
 
   verify-linux-build:
     name: Verify Linux/Ubuntu build
@@ -235,14 +204,50 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
-          submodules: recursive
+          fetch-depth: 0
 
-      - name: Download Linux artifacts
+      - name: Download Linux debug artifacts
         uses: actions/download-artifact@v4
         with:
-          name: linux-artifacts
-          path: addons/vst3-host/bin
+          name: linux-artifacts-debug
+          path: build/linux/debug
+
+      - name: Download Linux release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts-release
+          path: addons/audio-plugin-host/bin
+
+      - name: Verify exported C ABI symbol
+        run: |
+          nm -D --defined-only build/linux/debug/backends/libaudio_plugin_host_vst3.so | grep ' T audio_plugin_host_create_backend$'
+          nm -D --defined-only addons/audio-plugin-host/bin/linux/backends/libaudio_plugin_host_vst3.so | grep ' T audio_plugin_host_create_backend$'
+
+      - name: Verify VST3 backend with standalone CLI and simple VST3 test plugin
+        run: |
+          CLI="build/linux/debug/vcpkg_installed/x64-linux/tools/audio-plugin-host/audio-plugin-host"
+          chmod +x "$CLI"
+          TEST_DIR="$(realpath build/linux/debug/tests)"
+          PLUGIN_URI="${TEST_DIR}/simple_plugin.vst3"
+
+          for backend_dir in "build/linux/debug/backends" "addons/audio-plugin-host/bin/linux/backends"; do
+            echo "=== Testing $backend_dir ==="
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" --list | grep -F "$PLUGIN_URI"
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" \
+              --info --param gain=0.5 --out /tmp/test_vst3.wav "$PLUGIN_URI"
+            python3 -c '
+          import struct, wave
+          with wave.open("/tmp/test_vst3.wav", "rb") as w:
+              assert w.getnchannels() == 2, w.getnchannels()
+              assert w.getnframes() > 0, w.getnframes()
+              frames = w.readframes(w.getnframes())
+              samples = struct.unpack("<" + "h" * (len(frames) // 2), frames)
+              peak = max(abs(s) for s in samples)
+              print(f"WAV verified: channels={w.getnchannels()} frames={w.getnframes()} peak={peak}")
+              assert peak > 1000, f"Expected audible sine output, got peak={peak}"
+          '
+            rm -f /tmp/test_vst3.wav
+          done
 
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
@@ -251,53 +256,19 @@ jobs:
           use-dotnet: false
           include-templates: false
 
-      - name: Godot import
-        continue-on-error: true
+      - name: Install godot-audio-plugin-host via godot-package
         run: |
-          godot --headless --import
-
-      - name: Verify godot-vst3-host
-        run: |
-          godot --headless -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
-
-  verify-macos-build:
-    name: Verify MacOS build
-    runs-on: macos-latest
-    needs: macos-build
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          submodules: recursive
-
-      - name: Download MacOS artifacts (debug)
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-artifacts-debug
-          path: addons/vst3-host/bin
-
-      - name: Download MacOS artifacts (release)
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-artifacts-release
-          path: addons/vst3-host/bin
-
-      - name: Setup Godot
-        uses: chickensoft-games/setup-godot@v2
-        with:
-          version: 4.8.0
-          use-dotnet: false
-          include-templates: false
+          godot --headless -s package.gd install
 
       - name: Godot import
         continue-on-error: true
         run: |
           godot --headless --import
 
-      - name: Verify godot-vst3-host
+      - name: Verify godot-vst3-host in Godot
         run: |
-          godot --headless -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
+          VST3_TEST_PLUGIN="$(realpath build/linux/debug/tests/simple_plugin.vst3)" \
+            godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
 
   verify-windows-build:
     name: Verify Windows build
@@ -310,14 +281,44 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
-          submodules: recursive
+          fetch-depth: 0
 
-      - name: Download Windows artifacts
+      - name: Download Windows debug artifacts
         uses: actions/download-artifact@v4
         with:
-          name: windows-artifacts
-          path: addons/vst3-host/bin
+          name: windows-artifacts-debug
+          path: build/windows/debug
+
+      - name: Download Windows release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-artifacts-release
+          path: addons/audio-plugin-host/bin
+
+      - name: Verify VST3 backend with standalone CLI and simple VST3 test plugin
+        run: |
+          CLI="./build/windows/debug/vcpkg_installed/x64-mingw-static/tools/audio-plugin-host/audio-plugin-host.exe"
+          TEST_DIR="$(cygpath -w "$(realpath build/windows/debug/tests)")"
+          PLUGIN_URI="${TEST_DIR}\\simple_plugin.vst3"
+
+          for backend_dir in "build/windows/debug/backends" "addons/audio-plugin-host/bin/windows/backends"; do
+            echo "=== Testing $backend_dir ==="
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" --list | grep -F "simple_plugin.vst3"
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" \
+              --info --param gain=0.5 --out test_vst3.wav "$PLUGIN_URI"
+            python -c '
+          import struct, wave
+          with wave.open("test_vst3.wav", "rb") as w:
+              assert w.getnchannels() == 2, w.getnchannels()
+              assert w.getnframes() > 0, w.getnframes()
+              frames = w.readframes(w.getnframes())
+              samples = struct.unpack("<" + "h" * (len(frames) // 2), frames)
+              peak = max(abs(s) for s in samples)
+              print(f"WAV verified: channels={w.getnchannels()} frames={w.getnframes()} peak={peak}")
+              assert peak > 1000, f"Expected audible sine output, got peak={peak}"
+          '
+            rm -f test_vst3.wav
+          done
 
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
@@ -326,14 +327,96 @@ jobs:
           use-dotnet: false
           include-templates: false
 
+      - name: Install godot-audio-plugin-host via godot-package
+        run: |
+          godot --headless -s package.gd install
+
       - name: Godot import
         continue-on-error: true
         run: |
           godot --headless --import
 
-      - name: Verify godot-vst3-host
+      - name: Verify godot-vst3-host in Godot
         run: |
-          godot --headless -s vst3host_run_scene.gd --quit-after 300 2> NUL | grep 'it works!'
+          TEST_PLUGIN="$(cygpath -w "$(realpath build/windows/debug/tests/simple_plugin.vst3)")"
+          (VST3_TEST_PLUGIN="$TEST_PLUGIN" godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> NUL || true) | grep 'it works!'
+
+  verify-macos-build:
+    name: Verify MacOS build
+    runs-on: macos-latest
+    needs: macos-build
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download MacOS debug artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-artifacts-debug
+          path: build/macos/debug
+
+      - name: Download MacOS release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-artifacts-release
+          path: addons/audio-plugin-host/bin
+
+      - name: Verify universal architecture and exported C ABI symbol
+        run: |
+          lipo -info build/macos/debug/backends/libaudio_plugin_host_vst3.dylib | grep 'x86_64' | grep 'arm64'
+          lipo -info addons/audio-plugin-host/bin/macos/backends/libaudio_plugin_host_vst3.dylib | grep 'x86_64' | grep 'arm64'
+          nm -gU build/macos/debug/backends/libaudio_plugin_host_vst3.dylib | grep ' T _audio_plugin_host_create_backend$'
+          nm -gU addons/audio-plugin-host/bin/macos/backends/libaudio_plugin_host_vst3.dylib | grep ' T _audio_plugin_host_create_backend$'
+
+      - name: Verify VST3 backend with standalone CLI and simple VST3 test plugin
+        run: |
+          CLI="build/macos/debug/bin/audio-plugin-host"
+          chmod +x "$CLI"
+          chmod +x "build/macos/debug/tests/simple_plugin.vst3/Contents/MacOS/simple_plugin"
+          TEST_DIR="$(realpath build/macos/debug/tests)"
+          PLUGIN_URI="${TEST_DIR}/simple_plugin.vst3"
+
+          for backend_dir in "build/macos/debug/backends" "addons/audio-plugin-host/bin/macos/backends"; do
+            echo "=== Testing $backend_dir ==="
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" --list | grep -F "$PLUGIN_URI"
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" \
+              --info --param gain=0.5 --out /tmp/test_vst3.wav "$PLUGIN_URI"
+            python3 -c '
+          import struct, wave
+          with wave.open("/tmp/test_vst3.wav", "rb") as w:
+              assert w.getnchannels() == 2, w.getnchannels()
+              assert w.getnframes() > 0, w.getnframes()
+              frames = w.readframes(w.getnframes())
+              samples = struct.unpack("<" + "h" * (len(frames) // 2), frames)
+              peak = max(abs(s) for s in samples)
+              print(f"WAV verified: channels={w.getnchannels()} frames={w.getnframes()} peak={peak}")
+              assert peak > 1000, f"Expected audible sine output, got peak={peak}"
+          '
+            rm -f /tmp/test_vst3.wav
+          done
+
+      - name: Setup Godot
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.8.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Install godot-audio-plugin-host via godot-package
+        run: |
+          godot --headless -s package.gd install
+
+      - name: Godot import
+        continue-on-error: true
+        run: |
+          godot --headless --import
+
+      - name: Verify godot-vst3-host in Godot
+        run: |
+          VST3_TEST_PLUGIN="$(realpath build/macos/debug/tests/simple_plugin.vst3)" \
+            godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
 
   publish_artifacts:
     if: ${{ github.ref == 'refs/heads/main' }}
@@ -344,33 +427,25 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
-          submodules: recursive
+          fetch-depth: 0
 
-      - name: Download Linux artifacts
+      - name: Download Linux release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: linux-artifacts
-          path: addons/vst3-host/bin
+          name: linux-artifacts-release
+          path: addons/audio-plugin-host/bin
 
-      - name: Download Windows artifacts
+      - name: Download Windows release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: windows-artifacts
-          path: addons/vst3-host/bin
+          name: windows-artifacts-release
+          path: addons/audio-plugin-host/bin
 
-
-      - name: Download MacOS artifacts (debug)
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-artifacts-debug
-          path: addons/vst3-host/bin
-
-      - name: Download MacOS artifacts (release)
+      - name: Download MacOS release artifacts
         uses: actions/download-artifact@v4
         with:
           name: macos-artifacts-release
-          path: addons/vst3-host/bin
+          path: addons/audio-plugin-host/bin
 
       - name: Update minor version
         id: tag
@@ -381,8 +456,10 @@ jobs:
           DRY_RUN: true
           RELEASE_BRANCHES: none
 
-      - name: Zip godot-vst3-host artifact
-        run: ./scripts/create_zip.sh godot-vst3host_${{ env.TAG_VERSION }}.zip
+      - name: Package godot-vst3-host zip
+        run: |
+          ./scripts/create_zip.sh godot-vst3-host_${{ env.TAG_VERSION }}.zip
+          unzip -l godot-vst3-host_${{ env.TAG_VERSION }}.zip
         env:
           TAG_VERSION: ${{ steps.tag.outputs.new_tag }}
 
@@ -394,6 +471,6 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            godot-vst3host_${{ env.TAG_VERSION }}.zip
+            godot-vst3-host_${{ env.TAG_VERSION }}.zip
         env:
           TAG_VERSION: ${{ steps.tag.outputs.new_tag }}

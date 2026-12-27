@@ -1,27 +1,24 @@
 #!/bin/bash
+set -e
 
 echo TAG_VERSION=$TAG_VERSION
 echo BUILD_SHA=$BUILD_SHA
 
 dir=$(realpath .)
 
-# configure godot-vst3-host
+if [ ! -x "$dir/modules/vcpkg/vcpkg" ]; then
+    "$dir/modules/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+fi
 
-build_dir=$dir/addons/vst3-host/bin/linux/release
+build_dir=$dir/build/linux/release
 
-mkdir -p $build_dir
-cd $build_dir
-
-cmake -DCMAKE_BUILD_TYPE=Release \
+cmake -S "$dir" -B "$build_dir" \
+    -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_VERBOSE_MAKEFILE=1 \
-    $dir
+    -DVST3_HOST_BUILD_TESTS=OFF
 
-# build godot-vst3-host
+cmake --build "$build_dir" -j"$(nproc)"
 
-cd $dir/addons/vst3/bin/linux/release
-make
-
-# build godot-vst3-host (gdextension)
-
-cd $dir
-scons platform=linux target=template_release api_version=4.8
+out_dir=$dir/addons/audio-plugin-host/bin/linux/backends
+mkdir -p "$out_dir"
+cp -f "$build_dir/backends/libaudio_plugin_host_vst3.so" "$out_dir/"
