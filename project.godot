@@ -17,7 +17,7 @@ config/icon="res://icon.svg"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/vst3-host/plugin.cfg")
+enabled=PackedStringArray("res://addons/audio-plugin-host/plugin.cfg")
 
 [rendering]
 

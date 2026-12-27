@@ -1,1 +1,1 @@
-addons/vst3-host/*
+addons/audio-plugin-host/bin/*/backends/*
