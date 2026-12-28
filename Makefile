@@ -15,15 +15,16 @@ test-cli: dev-build
 	./build/dev/vcpkg_installed/x64-linux/tools/audio-plugin-host/audio-plugin-host \
 		--backends-dir ./build/dev/backends \
 		--search-path vst3=./build/dev/tests \
-		--list | grep 'simple_plugin.vst3'
+		--list | grep 'vst3://simple_plugin.vst3'
 	./build/dev/vcpkg_installed/x64-linux/tools/audio-plugin-host/audio-plugin-host \
 		--backends-dir ./build/dev/backends \
 		--search-path vst3=./build/dev/tests \
 		--info --param gain=0.5 --out build/dev/test_vst3.wav \
-		"$$(realpath build/dev/tests/simple_plugin.vst3)"
+		'vst3://simple_plugin.vst3'
 
 test-godot: dev-build
-	$(GODOT) --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300
+	VST3_PATH="$$(realpath build/dev/tests)" \
+		$(GODOT) --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300
 
 format:
 	clang-format -i src/*.cpp src/*.h tests/simple_plugin/*.cpp
