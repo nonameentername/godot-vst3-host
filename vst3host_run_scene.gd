@@ -12,6 +12,9 @@ func _resolve_test_plugin_uri() -> String:
 	if not env_uri.is_empty():
 		return env_uri
 
+	if not OS.get_environment("VST3_PATH").is_empty():
+		return "vst3://simple_plugin.vst3"
+
 	var base_dir := ProjectSettings.globalize_path("res://")
 	var candidates := [
 		base_dir.path_join("build/linux/debug/tests/simple_plugin.vst3"),

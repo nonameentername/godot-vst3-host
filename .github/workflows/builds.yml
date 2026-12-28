@@ -228,7 +228,7 @@ jobs:
           CLI="build/linux/debug/vcpkg_installed/x64-linux/tools/audio-plugin-host/audio-plugin-host"
           chmod +x "$CLI"
           TEST_DIR="$(realpath build/linux/debug/tests)"
-          PLUGIN_URI="${TEST_DIR}/simple_plugin.vst3"
+          PLUGIN_URI="vst3://simple_plugin.vst3"
 
           for backend_dir in "build/linux/debug/backends" "addons/audio-plugin-host/bin/linux/backends"; do
             echo "=== Testing $backend_dir ==="
@@ -267,7 +267,7 @@ jobs:
 
       - name: Verify godot-vst3-host in Godot
         run: |
-          VST3_TEST_PLUGIN="$(realpath build/linux/debug/tests/simple_plugin.vst3)" \
+          VST3_PATH="$(realpath build/linux/debug/tests)" \
             godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
 
   verify-windows-build:
@@ -299,11 +299,11 @@ jobs:
         run: |
           CLI="./build/windows/debug/vcpkg_installed/x64-mingw-static/tools/audio-plugin-host/audio-plugin-host.exe"
           TEST_DIR="$(cygpath -w "$(realpath build/windows/debug/tests)")"
-          PLUGIN_URI="${TEST_DIR}\\simple_plugin.vst3"
+          PLUGIN_URI="vst3://simple_plugin.vst3"
 
           for backend_dir in "build/windows/debug/backends" "addons/audio-plugin-host/bin/windows/backends"; do
             echo "=== Testing $backend_dir ==="
-            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" --list | grep -F "simple_plugin.vst3"
+            "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" --list | grep -F "$PLUGIN_URI"
             "$CLI" --backends-dir "$backend_dir" --search-path "vst3=${TEST_DIR}" \
               --info --param gain=0.5 --out test_vst3.wav "$PLUGIN_URI"
             python -c '
@@ -338,8 +338,8 @@ jobs:
 
       - name: Verify godot-vst3-host in Godot
         run: |
-          TEST_PLUGIN="$(cygpath -w "$(realpath build/windows/debug/tests/simple_plugin.vst3)")"
-          (VST3_TEST_PLUGIN="$TEST_PLUGIN" godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> NUL || true) | grep 'it works!'
+          TEST_DIR="$(cygpath -w "$(realpath build/windows/debug/tests)")"
+          (VST3_PATH="$TEST_DIR" godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> NUL || true) | grep 'it works!'
 
   verify-macos-build:
     name: Verify MacOS build
@@ -376,7 +376,7 @@ jobs:
           chmod +x "$CLI"
           chmod +x "build/macos/debug/tests/simple_plugin.vst3/Contents/MacOS/simple_plugin"
           TEST_DIR="$(realpath build/macos/debug/tests)"
-          PLUGIN_URI="${TEST_DIR}/simple_plugin.vst3"
+          PLUGIN_URI="vst3://simple_plugin.vst3"
 
           for backend_dir in "build/macos/debug/backends" "addons/audio-plugin-host/bin/macos/backends"; do
             echo "=== Testing $backend_dir ==="
@@ -415,7 +415,7 @@ jobs:
 
       - name: Verify godot-vst3-host in Godot
         run: |
-          VST3_TEST_PLUGIN="$(realpath build/macos/debug/tests/simple_plugin.vst3)" \
+          VST3_PATH="$(realpath build/macos/debug/tests)" \
             godot --headless --audio-driver Dummy -s vst3host_run_scene.gd --quit-after 300 2> /dev/null | grep 'it works!'
 
   publish_artifacts:

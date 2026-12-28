@@ -211,11 +211,17 @@ void vst3_backend_free_plugin_list(void *, AudioPluginHostPluginList *list) {
     list->count = 0;
 }
 
-int vst3_backend_get_plugin_name(void *, const char *uri, char *out_buf, size_t buf_size) {
-    if (!uri || !out_buf || buf_size == 0) {
+int vst3_backend_get_plugin_name(void *user_data, const char *uri, char *out_buf, size_t buf_size) {
+    auto *state = static_cast<Vst3BackendState *>(user_data);
+    if (!state || !uri || !out_buf || buf_size == 0) {
         return 0;
     }
-    const std::string name = vst3_backend::resolve_plugin_name(uri);
+    std::string search_path;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        search_path = state->search_path;
+    }
+    const std::string name = vst3_backend::resolve_plugin_name(search_path, uri);
     if (name.empty()) {
         return 0;
     }
@@ -223,13 +229,20 @@ int vst3_backend_get_plugin_name(void *, const char *uri, char *out_buf, size_t 
     return 1;
 }
 
-int vst3_backend_create_instance(void *, double sample_rate, int32_t block_size,
+int vst3_backend_create_instance(void *user_data, double sample_rate, int32_t block_size,
                                  AudioPluginHostBackendInstance *out_inst) {
-    if (!out_inst) {
+    auto *state = static_cast<Vst3BackendState *>(user_data);
+    if (!state || !out_inst) {
         return 0;
     }
 
-    auto *inst = new vst3_backend::Vst3Host(sample_rate, block_size);
+    std::string search_path;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        search_path = state->search_path;
+    }
+
+    auto *inst = new vst3_backend::Vst3Host(sample_rate, block_size, std::move(search_path));
 
     std::memset(out_inst, 0, sizeof(*out_inst));
     out_inst->user_data = inst;

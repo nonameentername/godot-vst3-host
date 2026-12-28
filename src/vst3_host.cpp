@@ -95,9 +95,11 @@ std::vector<std::string> collect_search_dirs(const std::string &custom_search_pa
     std::vector<std::string> dirs;
     if (!custom_search_path.empty()) {
         split_path_list(custom_search_path, dirs);
+        return dirs;
     }
-    if (const char *env_path = std::getenv("VST3_PATH")) {
+    if (const char *env_path = std::getenv("VST3_PATH"); env_path && env_path[0] != '\0') {
         split_path_list(env_path, dirs);
+        return dirs;
     }
 #if defined(_WIN32)
     if (const char *common = std::getenv("COMMONPROGRAMFILES")) {
@@ -302,10 +304,31 @@ struct SimpleParameterChanges : Steinberg::Vst::IParameterChanges {
 } // namespace
 
 bool parse_vst3_uri(const std::string &uri, std::string &out_bundle_path, std::string &out_class_id) {
+    out_bundle_path.clear();
+    out_class_id.clear();
+
     if (uri.empty()) {
         return false;
     }
-    // Reject scheme-based URIs (LV2 / dummy://)
+
+    const std::string lower = to_lower_ascii(uri);
+    if (lower.rfind("vst3://", 0) == 0) {
+        const std::string rest = uri.substr(7);
+        if (rest.empty()) {
+            return false;
+        }
+        const size_t hash_pos = rest.rfind('#');
+        std::string bundle = (hash_pos == std::string::npos) ? rest : rest.substr(0, hash_pos);
+        std::string class_id = (hash_pos == std::string::npos) ? std::string() : rest.substr(hash_pos + 1);
+        if (!ends_with_vst3(bundle)) {
+            return false;
+        }
+        out_bundle_path = std::move(bundle);
+        out_class_id = std::move(class_id);
+        return true;
+    }
+
+    // Reject other scheme-based URIs (LV2 / CLAP / AU / dummy://)
     if (uri.find("://") != std::string::npos) {
         return false;
     }
@@ -321,9 +344,33 @@ bool parse_vst3_uri(const std::string &uri, std::string &out_bundle_path, std::s
     return true;
 }
 
+bool resolve_vst3_uri(const std::string &search_path, const std::string &uri, std::string &out_bundle_path,
+                      std::string &out_class_id) {
+    if (!parse_vst3_uri(uri, out_bundle_path, out_class_id)) {
+        return false;
+    }
+
+    if (to_lower_ascii(uri).rfind("vst3://", 0) != 0) {
+        return true;
+    }
+
+    const std::string target_name = to_lower_ascii(fs::path(out_bundle_path).filename().string());
+    const auto bundles = discover_vst3_bundles(search_path);
+    for (const auto &bundle_path : bundles) {
+        if (to_lower_ascii(fs::path(bundle_path).filename().string()) == target_name) {
+            out_bundle_path = bundle_path;
+            return true;
+        }
+    }
+
+    out_bundle_path.clear();
+    return false;
+}
+
 std::vector<Vst3PluginInfo> scan_plugins(const std::string &search_path, bool include_names) {
     (void)include_names;
     std::vector<Vst3PluginInfo> result;
+    std::unordered_set<std::string> seen_uris;
     const auto bundles = discover_vst3_bundles(search_path);
 
     for (const auto &bundle_path : bundles) {
@@ -340,9 +387,15 @@ std::vector<Vst3PluginInfo> scan_plugins(const std::string &search_path, bool in
                 audio_classes.push_back(ci);
             }
         }
+        const std::string bundle_name = fs::path(bundle_path).filename().string();
         for (const auto &ci : audio_classes) {
+            const std::string uri = (audio_classes.size() == 1) ? ("vst3://" + bundle_name)
+                                                                : ("vst3://" + bundle_name + "#" + ci.ID().toString());
+            if (!seen_uris.insert(uri).second) {
+                continue;
+            }
             Vst3PluginInfo info{};
-            info.uri = (audio_classes.size() == 1) ? bundle_path : (bundle_path + "#" + ci.ID().toString());
+            info.uri = uri;
             info.name = ci.name();
             result.push_back(std::move(info));
         }
@@ -350,10 +403,10 @@ std::vector<Vst3PluginInfo> scan_plugins(const std::string &search_path, bool in
     return result;
 }
 
-std::string resolve_plugin_name(const std::string &uri) {
+std::string resolve_plugin_name(const std::string &search_path, const std::string &uri) {
     std::string bundle_path;
     std::string class_id;
-    if (!parse_vst3_uri(uri, bundle_path, class_id)) {
+    if (!resolve_vst3_uri(search_path, uri, bundle_path, class_id)) {
         return {};
     }
     std::string error;
@@ -375,7 +428,8 @@ std::string resolve_plugin_name(const std::string &uri) {
 
 // ===== Vst3Host =====
 
-Vst3Host::Vst3Host(double sample_rate, int32_t block_size) {
+Vst3Host::Vst3Host(double sample_rate, int32_t block_size, std::string p_search_path)
+    : search_path(std::move(p_search_path)) {
     state.sample_rate = sample_rate > 0.0 ? sample_rate : 48000.0;
     state.block_size = block_size > 0 ? block_size : 512;
 }
@@ -445,7 +499,7 @@ void Vst3Host::clear_plugin() {
 bool Vst3Host::load_plugin(const std::string &uri) {
     clear_plugin();
 
-    if (!parse_vst3_uri(uri, plugin_path, plugin_class_id)) {
+    if (!resolve_vst3_uri(search_path, uri, plugin_path, plugin_class_id)) {
         return false;
     }
 

@@ -83,8 +83,10 @@ struct State {
 };
 
 bool parse_vst3_uri(const std::string &uri, std::string &out_bundle_path, std::string &out_class_id);
+bool resolve_vst3_uri(const std::string &search_path, const std::string &uri, std::string &out_bundle_path,
+                      std::string &out_class_id);
 std::vector<Vst3PluginInfo> scan_plugins(const std::string &search_path, bool include_names);
-std::string resolve_plugin_name(const std::string &uri);
+std::string resolve_plugin_name(const std::string &search_path, const std::string &uri);
 
 class Vst3Host {
 private:
@@ -110,6 +112,7 @@ private:
     std::vector<Vst3Parameter> parameter_outputs;
 
     State state;
+    std::string search_path;
     std::string plugin_path;
     std::string plugin_class_id;
 
@@ -118,7 +121,7 @@ private:
                                     AudioPluginHostParamInfo *out_info);
 
 public:
-    Vst3Host(double sample_rate, int32_t block_size);
+    Vst3Host(double sample_rate, int32_t block_size, std::string search_path = {});
     ~Vst3Host();
 
     Vst3Host(const Vst3Host &) = delete;
