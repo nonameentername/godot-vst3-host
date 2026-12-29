@@ -2,7 +2,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO nonameentername/godot-audio-plugin-host
     REF "v${VERSION}"
-    SHA512 2fe709dfca597b6677d7a345d805e01dcf6013f8033899830c41e7674fe9cb10c61a57beb0bccf529771159ec6895bd3cc4cf328f5ecec4d96de6f8ac9225f69
+    SHA512 c0b7639454020d3b224f3093d371b7b69454e553dd7d6df59b1f441c0b361e29cbf6990dd00e06d85bf92047eb65a1447813f5f5901d4457faae8ad8d8dd2da9
     HEAD_REF main
 )
 

@@ -1,6 +1,6 @@
 {
   "name": "audio-plugin-host",
-  "version-semver": "0.1.0-beta.1",
+  "version-semver": "0.1.0-beta.4",
   "description": "Engine-agnostic audio plugin host C ABI, core library, and standalone CLI for LV2, VST3, CLAP, and AU backends",
   "homepage": "https://github.com/nonameentername/godot-audio-plugin-host",
   "license": "MIT",
