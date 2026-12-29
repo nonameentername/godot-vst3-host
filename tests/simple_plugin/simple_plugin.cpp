@@ -151,11 +151,39 @@ public:
         return kResultOk;
     }
 
-    tresult PLUGIN_API setState(IBStream *) SMTG_OVERRIDE {
+    tresult PLUGIN_API setState(IBStream *stream) SMTG_OVERRIDE {
+        if (!stream) {
+            return kInvalidArgument;
+        }
+        uint32_t magic = 0;
+        double saved_gain = 0.0;
+        int32 read_bytes = 0;
+        if (stream->read(&magic, sizeof(magic), &read_bytes) != kResultOk || read_bytes != sizeof(magic) ||
+            magic != 0x53563353u) {
+            return kResultFalse;
+        }
+        if (stream->read(&saved_gain, sizeof(saved_gain), &read_bytes) != kResultOk ||
+            read_bytes != sizeof(saved_gain)) {
+            return kResultFalse;
+        }
+        gain = std::clamp<double>(saved_gain, 0.0, 1.0);
         return kResultOk;
     }
 
-    tresult PLUGIN_API getState(IBStream *) SMTG_OVERRIDE {
+    tresult PLUGIN_API getState(IBStream *stream) SMTG_OVERRIDE {
+        if (!stream) {
+            return kInvalidArgument;
+        }
+        const uint32_t magic = 0x53563353u; // "SV3S"
+        double saved_gain = gain;
+        int32 written = 0;
+        if (stream->write(const_cast<uint32_t *>(&magic), sizeof(magic), &written) != kResultOk ||
+            written != sizeof(magic)) {
+            return kResultFalse;
+        }
+        if (stream->write(&saved_gain, sizeof(saved_gain), &written) != kResultOk || written != sizeof(saved_gain)) {
+            return kResultFalse;
+        }
         return kResultOk;
     }
 
@@ -267,8 +295,8 @@ public:
     }
 
     // --- IEditController ---
-    tresult PLUGIN_API setComponentState(IBStream *) SMTG_OVERRIDE {
-        return kResultOk;
+    tresult PLUGIN_API setComponentState(IBStream *stream) SMTG_OVERRIDE {
+        return setState(stream);
     }
 
     tresult PLUGIN_API setComponentHandler(IComponentHandler *) SMTG_OVERRIDE {

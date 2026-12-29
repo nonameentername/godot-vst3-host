@@ -3,15 +3,19 @@
 
 #include "audio_plugin_host_backend.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "pluginterfaces/base/funknown.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -90,6 +94,9 @@ std::string resolve_plugin_name(const std::string &search_path, const std::strin
 
 class Vst3Host {
 private:
+    class HostComponentHandler;
+    class HostPlugFrame;
+
     std::vector<std::vector<float>> audio_in_buffers;
     std::vector<std::vector<float>> audio_out_buffers;
     std::vector<float *> audio_in_ptrs;
@@ -116,7 +123,18 @@ private:
     std::string plugin_path;
     std::string plugin_class_id;
 
+    std::unique_ptr<HostComponentHandler> component_handler;
+    std::unique_ptr<HostPlugFrame> plug_frame;
+    Steinberg::IPtr<Steinberg::IPlugView> plug_view;
+    bool cached_has_ui = false;
+    bool ui_open = false;
+    AudioPluginHostUiHostCallbacks ui_callbacks{};
+    std::atomic<bool> params_rescan_requested{false};
+
     void clear_plugin();
+    void refresh_parameter_values();
+    void on_controller_perform_edit(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue value);
+    void on_controller_restart_component(Steinberg::int32 flags);
     static bool fill_parameter_info(const Vst3Parameter &param, int32_t index, bool is_output,
                                     AudioPluginHostParamInfo *out_info);
 
@@ -155,6 +173,16 @@ public:
     void set_output_parameter_value(int32_t p_index, float p_value);
 
     void dump_info() const;
+
+    bool get_state(std::vector<uint8_t> &out_data);
+    bool set_state(const uint8_t *data, size_t size);
+
+    int has_ui() const;
+    bool open_ui(const char *window_api, void *parent_window, const AudioPluginHostUiHostCallbacks *callbacks,
+                 int32_t *out_width, int32_t *out_height, int *out_resizable);
+    void resize_ui(int32_t width, int32_t height);
+    void poll_ui();
+    void close_ui();
 };
 
 } // namespace vst3_backend

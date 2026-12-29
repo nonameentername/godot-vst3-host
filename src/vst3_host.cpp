@@ -16,6 +16,7 @@
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -26,6 +27,10 @@
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "public.sdk/source/vst/utility/memoryibstream.h"
+
+#if defined(__linux__)
+#include <poll.h>
+#endif
 
 #if defined(__APPLE__)
 void *moduleHandle = nullptr;
@@ -301,7 +306,378 @@ struct SimpleParameterChanges : Steinberg::Vst::IParameterChanges {
     }
 };
 
+struct VectorIBStream : Steinberg::IBStream {
+    std::vector<uint8_t> bytes;
+    size_t pos{0};
+
+    VectorIBStream() = default;
+    VectorIBStream(const uint8_t *data, size_t size) : bytes(data, data + size), pos(0) {
+    }
+
+    Steinberg::tresult PLUGIN_API read(void *buffer, Steinberg::int32 numBytes,
+                                       Steinberg::int32 *numBytesRead) SMTG_OVERRIDE {
+        if (!buffer && numBytes > 0) {
+            return Steinberg::kInvalidArgument;
+        }
+        const size_t avail = pos < bytes.size() ? (bytes.size() - pos) : 0;
+        const size_t to_read = numBytes > 0 ? std::min<size_t>(avail, static_cast<size_t>(numBytes)) : 0;
+        if (to_read > 0) {
+            std::memcpy(buffer, bytes.data() + pos, to_read);
+            pos += to_read;
+        }
+        if (numBytesRead) {
+            *numBytesRead = static_cast<Steinberg::int32>(to_read);
+        }
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API write(void *buffer, Steinberg::int32 numBytes,
+                                        Steinberg::int32 *numBytesWritten) SMTG_OVERRIDE {
+        if (!buffer && numBytes > 0) {
+            return Steinberg::kInvalidArgument;
+        }
+        if (numBytes <= 0) {
+            if (numBytesWritten) {
+                *numBytesWritten = 0;
+            }
+            return Steinberg::kResultOk;
+        }
+        const size_t count = static_cast<size_t>(numBytes);
+        if (pos + count > bytes.size()) {
+            bytes.resize(pos + count);
+        }
+        std::memcpy(bytes.data() + pos, buffer, count);
+        pos += count;
+        if (numBytesWritten) {
+            *numBytesWritten = numBytes;
+        }
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API seek(Steinberg::int64 offset, Steinberg::int32 mode,
+                                       Steinberg::int64 *result) SMTG_OVERRIDE {
+        int64_t next = static_cast<int64_t>(pos);
+        if (mode == kIBSeekSet) {
+            next = offset;
+        } else if (mode == kIBSeekCur) {
+            next += offset;
+        } else if (mode == kIBSeekEnd) {
+            next = static_cast<int64_t>(bytes.size()) + offset;
+        } else {
+            return Steinberg::kInvalidArgument;
+        }
+        if (next < 0) {
+            return Steinberg::kInvalidArgument;
+        }
+        pos = static_cast<size_t>(next);
+        if (result) {
+            *result = next;
+        }
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API tell(Steinberg::int64 *out_pos) SMTG_OVERRIDE {
+        if (!out_pos) {
+            return Steinberg::kInvalidArgument;
+        }
+        *out_pos = static_cast<Steinberg::int64>(pos);
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void **obj) SMTG_OVERRIDE {
+        if (FUnknownPrivate::iidEqual(iid, Steinberg::IBStream::iid) ||
+            FUnknownPrivate::iidEqual(iid, Steinberg::FUnknown::iid)) {
+            *obj = static_cast<Steinberg::IBStream *>(this);
+            return Steinberg::kResultOk;
+        }
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
+
+    Steinberg::uint32 PLUGIN_API addRef() SMTG_OVERRIDE {
+        return 1;
+    }
+
+    Steinberg::uint32 PLUGIN_API release() SMTG_OVERRIDE {
+        return 1;
+    }
+};
+
+Steinberg::FIDString resolve_vst3_platform_type(const char *window_api) {
+    if (window_api != nullptr) {
+        if (std::strcmp(window_api, "x11") == 0) {
+            return Steinberg::kPlatformTypeX11EmbedWindowID;
+        }
+        if (std::strcmp(window_api, "win32") == 0) {
+            return Steinberg::kPlatformTypeHWND;
+        }
+        if (std::strcmp(window_api, "cocoa") == 0) {
+            return Steinberg::kPlatformTypeNSView;
+        }
+    }
+#if defined(_WIN32)
+    return Steinberg::kPlatformTypeHWND;
+#elif defined(__APPLE__)
+    return Steinberg::kPlatformTypeNSView;
+#else
+    return Steinberg::kPlatformTypeX11EmbedWindowID;
+#endif
+}
+
+void write_u32_le(std::vector<uint8_t> &out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+}
+
+bool read_u32_le(const uint8_t *data, size_t size, size_t &offset, uint32_t &out_v) {
+    if (offset + 4 > size) {
+        return false;
+    }
+    out_v = static_cast<uint32_t>(data[offset]) | (static_cast<uint32_t>(data[offset + 1]) << 8) |
+            (static_cast<uint32_t>(data[offset + 2]) << 16) | (static_cast<uint32_t>(data[offset + 3]) << 24);
+    offset += 4;
+    return true;
+}
+
 } // namespace
+
+// ===== HostComponentHandler & HostPlugFrame =====
+
+class Vst3Host::HostComponentHandler : public Steinberg::Vst::IComponentHandler {
+private:
+    Vst3Host *owner = nullptr;
+
+public:
+    explicit HostComponentHandler(Vst3Host *p_owner) : owner(p_owner) {
+    }
+
+    Steinberg::tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID) SMTG_OVERRIDE {
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID id,
+                                              Steinberg::Vst::ParamValue valueNormalized) SMTG_OVERRIDE {
+        if (owner) {
+            owner->on_controller_perform_edit(id, valueNormalized);
+        }
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) SMTG_OVERRIDE {
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32 flags) SMTG_OVERRIDE {
+        if (owner) {
+            owner->on_controller_restart_component(flags);
+        }
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void **obj) SMTG_OVERRIDE {
+        if (FUnknownPrivate::iidEqual(iid, Steinberg::Vst::IComponentHandler::iid) ||
+            FUnknownPrivate::iidEqual(iid, Steinberg::FUnknown::iid)) {
+            *obj = static_cast<Steinberg::Vst::IComponentHandler *>(this);
+            return Steinberg::kResultOk;
+        }
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
+
+    Steinberg::uint32 PLUGIN_API addRef() SMTG_OVERRIDE {
+        return 1;
+    }
+
+    Steinberg::uint32 PLUGIN_API release() SMTG_OVERRIDE {
+        return 1;
+    }
+};
+
+class Vst3Host::HostPlugFrame : public Steinberg::IPlugFrame
+#if defined(__linux__)
+    ,
+                                public Steinberg::Linux::IRunLoop
+#endif
+{
+private:
+    Vst3Host *owner = nullptr;
+#if defined(__linux__)
+    struct EventEntry {
+        Steinberg::Linux::IEventHandler *handler = nullptr;
+        Steinberg::Linux::FileDescriptor fd = -1;
+    };
+    struct TimerEntry {
+        Steinberg::Linux::ITimerHandler *handler = nullptr;
+        Steinberg::Linux::TimerInterval interval_ms = 16;
+        std::chrono::steady_clock::time_point next_fire{};
+    };
+    std::mutex loop_mutex;
+    std::vector<EventEntry> event_handlers;
+    std::vector<TimerEntry> timer_handlers;
+#endif
+
+public:
+    explicit HostPlugFrame(Vst3Host *p_owner) : owner(p_owner) {
+    }
+
+    void clear_loop() {
+#if defined(__linux__)
+        std::lock_guard<std::mutex> lock(loop_mutex);
+        event_handlers.clear();
+        timer_handlers.clear();
+#endif
+    }
+
+    void poll_loop() {
+#if defined(__linux__)
+        std::vector<Steinberg::Linux::ITimerHandler *> due_timers;
+        const auto now = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> lock(loop_mutex);
+            for (auto &t : timer_handlers) {
+                if (t.handler && now >= t.next_fire) {
+                    due_timers.push_back(t.handler);
+                    const auto ms = t.interval_ms > 0 ? t.interval_ms : 1;
+                    t.next_fire = now + std::chrono::milliseconds(ms);
+                }
+            }
+        }
+        for (auto *handler : due_timers) {
+            if (!owner || !owner->ui_open) {
+                break;
+            }
+            handler->onTimer();
+        }
+
+        std::vector<EventEntry> fd_snapshot;
+        {
+            std::lock_guard<std::mutex> lock(loop_mutex);
+            fd_snapshot = event_handlers;
+        }
+        if (!fd_snapshot.empty()) {
+            std::vector<struct pollfd> pfds(fd_snapshot.size());
+            for (size_t i = 0; i < fd_snapshot.size(); ++i) {
+                pfds[i].fd = fd_snapshot[i].fd;
+                pfds[i].events = POLLIN;
+                pfds[i].revents = 0;
+            }
+            const int ready = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 0);
+            if (ready > 0) {
+                for (size_t i = 0; i < pfds.size(); ++i) {
+                    if (!owner || !owner->ui_open) {
+                        break;
+                    }
+                    if ((pfds[i].revents & (POLLIN | POLLERR | POLLHUP)) != 0 && fd_snapshot[i].handler) {
+                        fd_snapshot[i].handler->onFDIsSet(fd_snapshot[i].fd);
+                    }
+                }
+            }
+        }
+#endif
+    }
+
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView *view, Steinberg::ViewRect *newSize) SMTG_OVERRIDE {
+        if (!view || !newSize) {
+            return Steinberg::kInvalidArgument;
+        }
+        const int32_t w = newSize->getWidth();
+        const int32_t h = newSize->getHeight();
+        if (w <= 0 || h <= 0) {
+            return Steinberg::kInvalidArgument;
+        }
+        if (owner && owner->ui_callbacks.request_resize) {
+            owner->ui_callbacks.request_resize(owner->ui_callbacks.host_data, w, h);
+        }
+        return view->onSize(newSize);
+    }
+
+#if defined(__linux__)
+    Steinberg::tresult PLUGIN_API registerEventHandler(Steinberg::Linux::IEventHandler *handler,
+                                                       Steinberg::Linux::FileDescriptor fd) SMTG_OVERRIDE {
+        if (!handler || fd < 0) {
+            return Steinberg::kInvalidArgument;
+        }
+        std::lock_guard<std::mutex> lock(loop_mutex);
+        for (auto &e : event_handlers) {
+            if (e.handler == handler && e.fd == fd) {
+                return Steinberg::kResultOk;
+            }
+        }
+        event_handlers.push_back(EventEntry{handler, fd});
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API unregisterEventHandler(Steinberg::Linux::IEventHandler *handler) SMTG_OVERRIDE {
+        if (!handler) {
+            return Steinberg::kInvalidArgument;
+        }
+        std::lock_guard<std::mutex> lock(loop_mutex);
+        event_handlers.erase(std::remove_if(event_handlers.begin(), event_handlers.end(),
+                                            [handler](const EventEntry &e) { return e.handler == handler; }),
+                             event_handlers.end());
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API registerTimer(Steinberg::Linux::ITimerHandler *handler,
+                                                Steinberg::Linux::TimerInterval milliseconds) SMTG_OVERRIDE {
+        if (!handler) {
+            return Steinberg::kInvalidArgument;
+        }
+        const auto ms = milliseconds > 0 ? milliseconds : 1;
+        std::lock_guard<std::mutex> lock(loop_mutex);
+        for (auto &t : timer_handlers) {
+            if (t.handler == handler) {
+                t.interval_ms = ms;
+                t.next_fire = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+                return Steinberg::kResultOk;
+            }
+        }
+        TimerEntry entry{};
+        entry.handler = handler;
+        entry.interval_ms = ms;
+        entry.next_fire = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        timer_handlers.push_back(entry);
+        return Steinberg::kResultOk;
+    }
+
+    Steinberg::tresult PLUGIN_API unregisterTimer(Steinberg::Linux::ITimerHandler *handler) SMTG_OVERRIDE {
+        if (!handler) {
+            return Steinberg::kInvalidArgument;
+        }
+        std::lock_guard<std::mutex> lock(loop_mutex);
+        timer_handlers.erase(std::remove_if(timer_handlers.begin(), timer_handlers.end(),
+                                            [handler](const TimerEntry &t) { return t.handler == handler; }),
+                             timer_handlers.end());
+        return Steinberg::kResultOk;
+    }
+#endif
+
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void **obj) SMTG_OVERRIDE {
+        if (FUnknownPrivate::iidEqual(iid, Steinberg::IPlugFrame::iid) ||
+            FUnknownPrivate::iidEqual(iid, Steinberg::FUnknown::iid)) {
+            *obj = static_cast<Steinberg::IPlugFrame *>(this);
+            return Steinberg::kResultOk;
+        }
+#if defined(__linux__)
+        if (FUnknownPrivate::iidEqual(iid, Steinberg::Linux::IRunLoop::iid)) {
+            *obj = static_cast<Steinberg::Linux::IRunLoop *>(this);
+            return Steinberg::kResultOk;
+        }
+#endif
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
+
+    Steinberg::uint32 PLUGIN_API addRef() SMTG_OVERRIDE {
+        return 1;
+    }
+
+    Steinberg::uint32 PLUGIN_API release() SMTG_OVERRIDE {
+        return 1;
+    }
+};
 
 bool parse_vst3_uri(const std::string &uri, std::string &out_bundle_path, std::string &out_class_id) {
     out_bundle_path.clear();
@@ -429,7 +805,8 @@ std::string resolve_plugin_name(const std::string &search_path, const std::strin
 // ===== Vst3Host =====
 
 Vst3Host::Vst3Host(double sample_rate, int32_t block_size, std::string p_search_path)
-    : search_path(std::move(p_search_path)) {
+    : search_path(std::move(p_search_path)), component_handler(std::make_unique<HostComponentHandler>(this)),
+      plug_frame(std::make_unique<HostPlugFrame>(this)) {
     state.sample_rate = sample_rate > 0.0 ? sample_rate : 48000.0;
     state.block_size = block_size > 0 ? block_size : 512;
 }
@@ -439,6 +816,8 @@ Vst3Host::~Vst3Host() {
 }
 
 void Vst3Host::clear_plugin() {
+    close_ui();
+    cached_has_ui = false;
     if (state.processor && state.processing) {
         state.processor->setProcessing(false);
         state.processing = false;
@@ -456,6 +835,7 @@ void Vst3Host::clear_plugin() {
         }
     }
     if (state.controller) {
+        state.controller->setComponentHandler(nullptr);
         state.controller = nullptr;
     }
     state.processor = nullptr;
@@ -544,6 +924,10 @@ bool Vst3Host::load_plugin(const std::string &uri) {
         std::fprintf(stderr, "VST3: component has no IAudioProcessor\n");
         clear_plugin();
         return false;
+    }
+
+    if (state.controller) {
+        state.controller->setComponentHandler(component_handler.get());
     }
 
     ResizableMemoryIBStream memory_state;
@@ -671,6 +1055,15 @@ bool Vst3Host::load_plugin(const std::string &uri) {
                 parameter_input_buffer.push_back(buf);
                 parameter_inputs.push_back(std::move(param));
             }
+        }
+    }
+
+    cached_has_ui = false;
+    if (state.controller) {
+        IPtr<IPlugView> probe = owned(state.controller->createView(ViewType::kEditor));
+        if (probe) {
+            const FIDString platform_type = resolve_vst3_platform_type(nullptr);
+            cached_has_ui = (probe->isPlatformTypeSupported(platform_type) == kResultTrue);
         }
     }
 
@@ -1147,13 +1540,22 @@ float Vst3Host::get_input_parameter_value(int32_t p_index) {
 }
 
 void Vst3Host::set_input_parameter_value(int32_t p_index, float p_value) {
-    std::lock_guard<std::mutex> lock(param_mutex);
-    if (p_index < 0 || static_cast<size_t>(p_index) >= parameter_input_buffer.size()) {
-        return;
+    ParamID param_id = 0;
+    double clamped = 0.0;
+    {
+        std::lock_guard<std::mutex> lock(param_mutex);
+        if (p_index < 0 || static_cast<size_t>(p_index) >= parameter_input_buffer.size()) {
+            return;
+        }
+        auto &buf = parameter_input_buffer[static_cast<size_t>(p_index)];
+        clamped = std::clamp<double>(static_cast<double>(p_value), 0.0, 1.0);
+        buf.value = clamped;
+        buf.dirty = true;
+        param_id = buf.id;
     }
-    auto &buf = parameter_input_buffer[static_cast<size_t>(p_index)];
-    buf.value = std::clamp<double>(static_cast<double>(p_value), 0.0, 1.0);
-    buf.dirty = true;
+    if (state.controller) {
+        state.controller->setParamNormalized(param_id, clamped);
+    }
 }
 
 float Vst3Host::get_output_parameter_value(int32_t p_index) {
@@ -1184,6 +1586,247 @@ void Vst3Host::dump_info() const {
     std::cout << "  Audio Channels: in=" << audio_in_ptrs.size() << ", out=" << audio_out_ptrs.size() << "\n";
     std::cout << "  MIDI Buses: in=" << midi_in_map.size() << ", out=" << midi_out_map.size() << "\n";
     std::cout << "  Parameters: " << parameter_inputs.size() << " input, " << parameter_outputs.size() << " output\n";
+}
+
+void Vst3Host::on_controller_perform_edit(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue value) {
+    std::lock_guard<std::mutex> lock(param_mutex);
+    for (auto &buf : parameter_input_buffer) {
+        if (buf.id == id) {
+            buf.value = std::clamp<double>(value, 0.0, 1.0);
+            buf.dirty = true;
+            return;
+        }
+    }
+}
+
+void Vst3Host::on_controller_restart_component(Steinberg::int32 flags) {
+    if ((flags & kParamValuesChanged) != 0 || (flags & kReloadComponent) != 0) {
+        params_rescan_requested.store(true, std::memory_order_relaxed);
+    }
+}
+
+void Vst3Host::refresh_parameter_values() {
+    if (!state.controller) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(param_mutex);
+    for (auto &buf : parameter_input_buffer) {
+        buf.value = state.controller->getParamNormalized(buf.id);
+        buf.dirty = false;
+    }
+    for (auto &buf : parameter_output_buffer) {
+        buf.value = state.controller->getParamNormalized(buf.id);
+    }
+}
+
+bool Vst3Host::get_state(std::vector<uint8_t> &out_data) {
+    out_data.clear();
+    if (!state.component) {
+        return false;
+    }
+
+    VectorIBStream comp_stream;
+    const tresult comp_res = state.component->getState(&comp_stream);
+    if (comp_res != kResultOk && comp_res != kNotImplemented) {
+        return false;
+    }
+
+    VectorIBStream ctrl_stream;
+    if (state.controller) {
+        const tresult ctrl_res = state.controller->getState(&ctrl_stream);
+        if (ctrl_res != kResultOk) {
+            ctrl_stream.bytes.clear();
+        }
+    }
+
+    if (comp_stream.bytes.empty() && ctrl_stream.bytes.empty()) {
+        return false;
+    }
+
+    out_data.reserve(16 + comp_stream.bytes.size() + ctrl_stream.bytes.size());
+    out_data.push_back('V');
+    out_data.push_back('S');
+    out_data.push_back('T');
+    out_data.push_back('3');
+    write_u32_le(out_data, 1u);
+    write_u32_le(out_data, static_cast<uint32_t>(comp_stream.bytes.size()));
+    out_data.insert(out_data.end(), comp_stream.bytes.begin(), comp_stream.bytes.end());
+    write_u32_le(out_data, static_cast<uint32_t>(ctrl_stream.bytes.size()));
+    out_data.insert(out_data.end(), ctrl_stream.bytes.begin(), ctrl_stream.bytes.end());
+    return true;
+}
+
+bool Vst3Host::set_state(const uint8_t *data, size_t size) {
+    if (!state.component || data == nullptr || size == 0) {
+        return false;
+    }
+
+    const uint8_t *comp_data = nullptr;
+    size_t comp_size = 0;
+    const uint8_t *ctrl_data = nullptr;
+    size_t ctrl_size = 0;
+
+    if (size >= 16 && data[0] == 'V' && data[1] == 'S' && data[2] == 'T' && data[3] == '3') {
+        size_t off = 4;
+        uint32_t version = 0;
+        uint32_t c_sz = 0;
+        uint32_t e_sz = 0;
+        if (!read_u32_le(data, size, off, version) || version != 1u) {
+            return false;
+        }
+        if (!read_u32_le(data, size, off, c_sz) || off + c_sz > size) {
+            return false;
+        }
+        comp_data = data + off;
+        comp_size = c_sz;
+        off += c_sz;
+        if (!read_u32_le(data, size, off, e_sz) || off + e_sz > size) {
+            return false;
+        }
+        ctrl_data = data + off;
+        ctrl_size = e_sz;
+    } else {
+        comp_data = data;
+        comp_size = size;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(param_mutex);
+        for (auto &buf : parameter_input_buffer) {
+            buf.dirty = false;
+        }
+    }
+
+    bool applied = false;
+    if (comp_size > 0) {
+        VectorIBStream comp_stream(comp_data, comp_size);
+        const tresult res = state.component->setState(&comp_stream);
+        if (res == kResultOk) {
+            applied = true;
+            if (state.controller) {
+                comp_stream.seek(0, IBStream::kIBSeekSet, nullptr);
+                state.controller->setComponentState(&comp_stream);
+            }
+        }
+    }
+
+    if (ctrl_size > 0 && state.controller) {
+        VectorIBStream ctrl_stream(ctrl_data, ctrl_size);
+        if (state.controller->setState(&ctrl_stream) == kResultOk) {
+            applied = true;
+        }
+    }
+
+    if (applied) {
+        refresh_parameter_values();
+    }
+    return applied;
+}
+
+int Vst3Host::has_ui() const {
+    return cached_has_ui ? AUDIO_PLUGIN_HOST_UI_EMBEDDED : AUDIO_PLUGIN_HOST_UI_NONE;
+}
+
+bool Vst3Host::open_ui(const char *window_api, void *parent_window, const AudioPluginHostUiHostCallbacks *callbacks,
+                       int32_t *out_width, int32_t *out_height, int *out_resizable) {
+    if (!state.controller || parent_window == nullptr) {
+        return false;
+    }
+    if (ui_open) {
+        close_ui();
+    }
+
+    const FIDString platform_type = resolve_vst3_platform_type(window_api);
+    IPtr<IPlugView> view = owned(state.controller->createView(ViewType::kEditor));
+    if (!view) {
+        return false;
+    }
+    if (view->isPlatformTypeSupported(platform_type) != kResultTrue) {
+        std::fprintf(stderr, "VST3: view does not support platform type '%s'\n", platform_type);
+        return false;
+    }
+
+    if (callbacks != nullptr) {
+        ui_callbacks = *callbacks;
+    } else {
+        std::memset(&ui_callbacks, 0, sizeof(ui_callbacks));
+    }
+
+    plug_frame->clear_loop();
+    view->setFrame(plug_frame.get());
+
+    ViewRect rect{};
+    int32_t width = 640;
+    int32_t height = 480;
+    if (view->getSize(&rect) == kResultOk && rect.getWidth() > 0 && rect.getHeight() > 0) {
+        width = rect.getWidth();
+        height = rect.getHeight();
+    }
+
+    const bool resizable = (view->canResize() == kResultTrue);
+
+    if (view->attached(parent_window, platform_type) != kResultOk) {
+        std::fprintf(stderr, "VST3: IPlugView::attached() failed\n");
+        view->setFrame(nullptr);
+        plug_frame->clear_loop();
+        std::memset(&ui_callbacks, 0, sizeof(ui_callbacks));
+        return false;
+    }
+
+    rect = {};
+    if (view->getSize(&rect) == kResultOk && rect.getWidth() > 0 && rect.getHeight() > 0) {
+        width = rect.getWidth();
+        height = rect.getHeight();
+    }
+
+    plug_view = view;
+    ui_open = true;
+
+    if (out_width != nullptr) {
+        *out_width = width;
+    }
+    if (out_height != nullptr) {
+        *out_height = height;
+    }
+    if (out_resizable != nullptr) {
+        *out_resizable = resizable ? 1 : 0;
+    }
+    return true;
+}
+
+void Vst3Host::resize_ui(int32_t width, int32_t height) {
+    if (!ui_open || !plug_view) {
+        return;
+    }
+    ViewRect rect(0, 0, width > 0 ? width : 1, height > 0 ? height : 1);
+    plug_view->checkSizeConstraint(&rect);
+    plug_view->onSize(&rect);
+}
+
+void Vst3Host::poll_ui() {
+    if (params_rescan_requested.exchange(false, std::memory_order_acq_rel)) {
+        refresh_parameter_values();
+    }
+    if (ui_open && plug_frame) {
+        plug_frame->poll_loop();
+    }
+}
+
+void Vst3Host::close_ui() {
+    if (!ui_open && !plug_view) {
+        return;
+    }
+    ui_open = false;
+    if (plug_view) {
+        plug_view->setFrame(nullptr);
+        plug_view->removed();
+        plug_view = nullptr;
+    }
+    if (plug_frame) {
+        plug_frame->clear_loop();
+    }
+    std::memset(&ui_callbacks, 0, sizeof(ui_callbacks));
+    refresh_parameter_values();
 }
 
 } // namespace vst3_backend
